@@ -1,9 +1,58 @@
+from collections import Counter
 import pandas as pd
 import json
 from pathlib import Path
 from typing import List, Dict, Any
 from table_agent.utils.logger import get_logger
 
+
+def _make_hashable(value: Any) -> Any:
+    """Convert nested unhashable values (e.g., list, dict, set) into hashable keys."""
+    if isinstance(value, list):
+        return ("list", tuple(_make_hashable(item) for item in value))
+    if isinstance(value, tuple):
+        return ("tuple", tuple(_make_hashable(item) for item in value))
+    if isinstance(value, dict):
+        items = sorted(
+            ((_make_hashable(k), _make_hashable(v)) for k, v in value.items()),
+            key=lambda kv: (repr(kv[0]), repr(kv[1])),
+        )
+        return ("dict", tuple(items))
+    if isinstance(value, set):
+        return ("set", frozenset(_make_hashable(item) for item in value))
+    try:
+        hash(value)
+        return ("scalar", value)
+    except TypeError:
+        return ("unhashable", type(value).__qualname__, repr(value))
+
+
+def _safe_nunique(series: pd.Series) -> int:
+    """Count distinct non-null values, falling back for unhashable object entries."""
+    try:
+        return int(series.nunique(dropna=True))
+    except TypeError:
+        return len({_make_hashable(val) for val in series.dropna()})
+
+
+def _safe_top_values(series: pd.Series, limit: int = 10) -> Dict[str, int]:
+    """Compute top-k value frequencies, falling back for unhashable object entries."""
+    try:
+        top_values = series.value_counts().head(limit).to_dict()
+        return {str(k): int(v) for k, v in top_values.items()}
+    except TypeError:
+        counts: Counter = Counter()
+        display_values: Dict[Any, str] = {}
+        for val in series.dropna():
+            key = _make_hashable(val)
+            counts[key] += 1
+            if key not in display_values:
+                display_values[key] = str(val)
+        result: Dict[str, int] = {}
+        for key, count in counts.most_common(limit):
+            label = display_values[key]
+            result[label] = result.get(label, 0) + count
+        return result
 
 
 def simple_data_profile(df: pd.DataFrame) -> dict:
@@ -20,7 +69,7 @@ def simple_data_profile(df: pd.DataFrame) -> dict:
             "dtype": str(series.dtype),
             "non_null_count": int(series.count()),
             "null_count": int(series.isnull().sum()),
-            "unique_count": int(series.nunique(dropna=True)),
+            "unique_count": _safe_nunique(series),
         }
 
         # 数值列统计
@@ -36,8 +85,7 @@ def simple_data_profile(df: pd.DataFrame) -> dict:
             }
         # 类别/文本列：Top 10 频次
         elif pd.api.types.is_string_dtype(series) or series.dtype == 'object':
-            top_values = series.value_counts().head(10).to_dict()
-            col_info["top_values"] = {str(k): int(v) for k, v in top_values.items()}
+            col_info["top_values"] = _safe_top_values(series, limit=10)
 
         profile["columns"][col] = col_info
 
