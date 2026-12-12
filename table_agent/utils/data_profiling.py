@@ -27,7 +27,7 @@ def simple_data_profile(df: pd.DataFrame) -> dict:
         if pd.api.types.is_numeric_dtype(series):
             col_info["stats"] = {
                 "mean": float(series.mean()) if not series.isna().all() else None,
-                "std": float(series.std()) if not series.isna().all() else None,
+                "std": float(series.std()) if col_info["non_null_count"] > 1 else None,
                 "min": float(series.min()) if not series.isna().all() else None,
                 "max": float(series.max()) if not series.isna().all() else None,
                 # "25%": float(series.quantile(0.25)) if not series.isna().all() else None,
