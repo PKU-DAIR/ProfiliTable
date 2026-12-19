@@ -1,9 +1,11 @@
-import pandas as pd
 import json
+from collections import defaultdict
 from pathlib import Path
-from typing import List, Dict, Any
-from table_agent.utils.logger import get_logger
+from typing import Any, Dict, List
 
+import pandas as pd
+
+from table_agent.utils.logger import get_logger
 
 
 def simple_data_profile(df: pd.DataFrame) -> dict:
@@ -44,21 +46,27 @@ def simple_data_profile(df: pd.DataFrame) -> dict:
     return profile
 
 def profile_multiple_csvs(csv_json_files: List[str], output_json: str = "data_profiles.json") -> Dict[str, Any]:
+    """Use input paths as keys only when distinct files share a basename."""
+    paths = [Path(file_path) for file_path in csv_json_files]
+    paths_by_name = defaultdict(set)
+    for path in paths:
+        paths_by_name[path.name].add(str(path))
+
     all_profiles = {}
     logger = get_logger()
-    for file_path in csv_json_files:
-        path = Path(file_path)
+    for path in paths:
+        key = str(path) if len(paths_by_name[path.name]) > 1 else path.name
         try:
             df = _read_file_as_dataframe(path)  # 读取json，csv，jsonl数据文件并转换为dataframe
             logger.debug(f'数据预览：{df.head()}')
             # 生成数据画像
             profile = simple_data_profile(df)
             profile["filename"] = path.name
-            all_profiles[path.name] = profile
+            all_profiles[key] = profile
 
         except Exception as e:
             # 捕获所有错误，记录到 profile
-            all_profiles[path.name] = {
+            all_profiles[key] = {
                 "error": str(e),
                 "file_path": str(path)
             }
